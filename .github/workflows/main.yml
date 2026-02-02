@@ -9,35 +9,31 @@ jobs:
     timeout-minutes: 3600
 
     steps:
-      # -------------------------------------------------------
-      # Configure RDP + Firewall
-      # -------------------------------------------------------
+      # =====================================================
+      # Configure RDP + Firewall (FIXED)
+      # =====================================================
       - name: Configure Core RDP Settings
+        shell: pwsh
         run: |
-          # Enable Remote Desktop and disable Network Level Authentication
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-            -Name "fDenyTSConnections" -Value 0 -Force
+          Write-Host "Configuring RDP..."
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "UserAuthentication" -Value 0 -Force
+          $path1 = "HKLM:\System\CurrentControlSet\Control\Terminal Server"
+          $path2 = "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "SecurityLayer" -Value 0 -Force
+          Set-ItemProperty -Path $path1 -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path $path2 -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path $path2 -Name "SecurityLayer" -Value 0 -Force
 
-          # Remove any existing rule to avoid duplication
-          netsh advfirewall firewall delete rule name="RDP-Tailscale"
+          netsh advfirewall firewall delete rule name="RDP-Tailscale" 2>$null
+          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
 
-          # Allow incoming connections on port 3389
-          netsh advfirewall firewall add rule name="RDP-Tailscale" `
-            dir=in action=allow protocol=TCP localport=3389
+          Restart-Service TermService -Force
 
-          # Restart RDP service
-          Restart-Service -Name TermService -Force
-
-      # -------------------------------------------------------
-      # Create Secure RDP User
-      # -------------------------------------------------------
+      # =====================================================
+      # Create RDP User
+      # =====================================================
       - name: Create RDP User with Secure Password
+        shell: pwsh
         run: |
           Add-Type -AssemblyName System.Security
 
@@ -69,10 +65,11 @@ jobs:
             exit 1
           }
 
-      # -------------------------------------------------------
+      # =====================================================
       # Install Tailscale
-      # -------------------------------------------------------
+      # =====================================================
       - name: Install Tailscale
+        shell: pwsh
         run: |
           $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
           $installerPath = "$env:TEMP\tailscale.msi"
@@ -81,10 +78,11 @@ jobs:
           Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
           Remove-Item $installerPath -Force
 
-      # -------------------------------------------------------
+      # =====================================================
       # Connect to Tailscale
-      # -------------------------------------------------------
+      # =====================================================
       - name: Establish Tailscale Connection
+        shell: pwsh
         run: |
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up `
             --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} `
@@ -106,25 +104,27 @@ jobs:
 
           echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
 
-      # -------------------------------------------------------
-      # Verify RDP Access
-      # -------------------------------------------------------
+      # =====================================================
+      # Verify RDP
+      # =====================================================
       - name: Verify RDP Accessibility
+        shell: pwsh
         run: |
           Write-Host "Tailscale IP: $env:TAILSCALE_IP"
 
-          $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
-          if (-not $testResult.TcpTestSucceeded) {
-            Write-Error "TCP connection to RDP port 3389 failed"
+          $test = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
+          if (-not $test.TcpTestSucceeded) {
+            Write-Error "TCP connection failed"
             exit 1
           }
 
           Write-Host "TCP connectivity successful!"
 
-      # -------------------------------------------------------
+      # =====================================================
       # Keep Runner Alive
-      # -------------------------------------------------------
+      # =====================================================
       - name: Maintain Connection
+        shell: pwsh
         run: |
           Write-Host "`n=== RDP ACCESS ==="
           Write-Host "Address: $env:TAILSCALE_IP"
@@ -133,6 +133,6 @@ jobs:
           Write-Host "==================`n"
 
           while ($true) {
-            Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C to terminate"
+            Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C to stop"
             Start-Sleep -Seconds 300
           }
